@@ -24,6 +24,8 @@ import { syncRelay } from '../core/peer-relay.js';
 import { writeSnapshot, readSnapshot } from '../core/snapshot.js';
 import { clearRestoreTasks } from '../restore/tasks.js';
 import { trimErrorLog } from './launchd.js';
+import { lineTick } from '../core/line-usage.js';
+import { readRouterCounters, keychainLogin } from '../core/router-luci.js';
 import { stateDir, logFile, toolPath } from '../core/paths.js';
 
 const POLL_INTERVAL_MS = 5000;
@@ -164,6 +166,15 @@ export function notifyArgs(message, command = readConfig().notify.command) {
   return ['/usr/bin/osascript', ['-e', 'on run argv', '-e', 'display notification (item 1 of argv) with title "Claude Switchboard"', '-e', 'end run', message]];
 }
 
+/** Home-line usage: reads the configured router at most every 5 minutes (line-usage.js decides); off without one. */
+const lineUsageTick = () => {
+  const router = readConfig().router;
+  if (!router) return;
+  lineTick({ sample: () => readRouterCounters({ host: router.host, login: keychainLogin(router.keychainService) }), notify: (m) => defaultNotify(m) })
+    .then((r) => { if (r.error) log(`line usage: router ${r.error}`); })
+    .catch((err) => log(`line usage failed: ${err.message}`));
+};
+
 const defaultNotify = (message) => {
   const [cmd, args] = notifyArgs(message);
   execFileSync(cmd, args, { timeout: 15_000, stdio: 'ignore' });
@@ -177,6 +188,7 @@ export function run() {
     try {
       const sessions = pollOnce();
       try { usageAlerts(); } catch (err) { log(`usage check failed: ${err.message}`); }
+      lineUsageTick();
       if (readConfig().remote) {
         try {
           const tabs = rememberRemoteTabs();
@@ -219,6 +231,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       trimErrorLog();
       const sessions = pollOnce();
       try { usageAlerts(); } catch (err) { log(`usage check failed: ${err.message}`); }
+      lineUsageTick();
       if (readConfig().remote) {
         try {
           const tabs = rememberRemoteTabs();

@@ -22,6 +22,7 @@
     <nav class="tabs" id="tabs" role="tablist" aria-label="Sections" hidden>
       <button class="tab" id="tab-chats" role="tab" type="button" aria-selected="true" aria-controls="shell">Chats</button>
       <button class="tab" id="tab-accounts" role="tab" type="button" aria-selected="false" aria-controls="accounts-page">Accounts</button>
+      <button class="tab" id="tab-data" role="tab" type="button" aria-selected="false" aria-controls="data-page">Data</button>
     </nav>
     <div class="top-right">
       <button class="acct-pill" id="acct-pill" type="button" hidden></button>
@@ -96,6 +97,20 @@
       </header>
       <p class="ap-note">Switching moves every chat on this Mac to that account within about 30 seconds, and new chats start on it. A remote machine keeps its own login. You get a notification at 85% of a 5-hour window or 80% of a week; nothing switches on its own.</p>
       <div class="ap-grid" id="ap-grid"></div>
+    </div>
+  </section>
+
+  <section class="accounts-page" id="data-page" role="tabpanel" aria-labelledby="tab-data" hidden>
+    <div class="ap-inner">
+      <header class="ap-head">
+        <div>
+          <h1 class="title">Home line</h1>
+          <p class="ap-sub" id="lu-sub"></p>
+        </div>
+        <button class="btn" id="lu-refresh" type="button">Refresh</button>
+      </header>
+      <p class="ap-note">Read from the router every 5 minutes, so it counts every device in the house, the way the ISP bills. You get a ping at 50, 75, 90 and 100% of the limit, once each per cycle.</p>
+      <div class="lu-grid" id="lu-body"></div>
     </div>
   </section>
 

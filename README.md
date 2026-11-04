@@ -45,6 +45,9 @@ Two parts:
 - `claude-sync` keeps the remote's Claude Code setup matching yours and brings its transcripts back.
 - [docs/SHARED-COMPUTE.md](docs/SHARED-COMPUTE.md) covers the machine, Linux memory settings (zswap, the thrashing guard), Wi-Fi, ssh, logging in on the remote, tmux, notifications back over a locked-down key, and measured numbers: 40 idle chats in 6.1 GB on a 16 GB machine.
 
+**Home line (optional)**
+- With a LuCI router set in the config, a Data tab tracks the home internet line against the ISP's monthly limit: this cycle's use, pace, a projection to the cycle end, a bought top-up, and the last 31 days, read from the router so every device in the house counts. A notification fires at 50, 75, 90 and 100% of the limit. See [docs/CONFIG.md](docs/CONFIG.md#router).
+
 ## Screenshots
 
 Every name, path, account and number below is invented by `scripts/demo-overview.mjs`; none of it comes from a real machine.

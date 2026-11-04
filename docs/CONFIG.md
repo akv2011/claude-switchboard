@@ -62,6 +62,22 @@ MCP servers that only this Mac can serve, such as a browser driver signed in to 
 { "remote": { "host": "devbox" }, "relay": true }
 ```
 
+## router
+
+Optional. With it, a Data tab tracks the home internet line against the ISP's monthly limit. Every 5 minutes the recorder reads the router's internet-side byte counters, which count every device in the house the way the ISP bills, and the tab shows this cycle's use, the pace, a projection to the cycle end and the last 31 days. You get a notification at 50, 75, 90 and 100% of the limit, once each per cycle. The bill day, the limit and a bought top-up (a limit valid until a date, after which the cycle's limit comes back) are set in the tab.
+
+It works with routers running LuCI (OpenWrt and many ISP builds of it). The login goes in the macOS Keychain, never in this file:
+
+```sh
+security add-generic-password -a admin -s claude-switchboard-router -w
+```
+
+```json
+{ "router": { "host": "http://router.lan" } }
+```
+
+`host` is the router's admin address, a plain `http://` or `https://` origin with no path. `keychainService` names the Keychain item, `claude-switchboard-router` by default. Each reading logs in, reads and logs out, because many routers allow one admin session at a time; while you are logged into the router's page yourself, that reading is skipped and the tab says the router is busy.
+
 ## notify
 
 How the recorder tells you about usage limits and automatic moves. Default: a macOS notification through `osascript`. Set `command` to a program and its arguments; the message is added as the last argument.

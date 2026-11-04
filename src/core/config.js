@@ -9,7 +9,8 @@
  *     "remote": { "host": "devbox", "label": "Devbox", "projectsRoot": "~/Projects" },
  *     "projectsRoots": ["~/Projects", "~/Desktop/Projects", "~/code"],
  *     "localOnlyMcp": ["browser-"],
- *     "notify": { "command": ["/opt/homebrew/bin/terminal-notifier", "-message"] }
+ *     "notify": { "command": ["/opt/homebrew/bin/terminal-notifier", "-message"] },
+ *     "router": { "host": "http://router.lan", "keychainService": "claude-switchboard-router" }
  *   }
  *
  * The file is a trust boundary: its values reach ssh, rsync and tmux. A host
@@ -40,6 +41,10 @@ const HOST_RE = /^[A-Za-z0-9_][A-Za-z0-9._@-]{0,252}$/;
 const REMOTE_ROOT_RE = /^(~|~?(\/[A-Za-z0-9._+@=,-]+)+)$/;
 /** An MCP server name, or the start of one, as it appears in tool names (mcp__<server>__<tool>). */
 const MCP_PREFIX_RE = /^[A-Za-z0-9_-]{1,64}$/;
+/** The router's admin address: a plain http(s) origin, no path, so the reader builds every URL itself. */
+const ROUTER_HOST_RE = /^https?:\/\/[A-Za-z0-9.-]{1,253}(:\d{1,5})?$/;
+const KEYCHAIN_RE = /^[A-Za-z0-9._-]{1,128}$/;
+export const DEFAULT_ROUTER_KEYCHAIN = 'claude-switchboard-router';
 
 /** "~" and "~/x" relative to `home`; anything else unchanged. */
 export function expandHome(p, home = os.homedir()) {
@@ -107,7 +112,19 @@ export function parseConfig(raw, home = os.homedir()) {
     else errors.push('relay must be true or false');
   }
 
-  return { remote, projectsRoots, localOnlyMcp, notify: { command }, relay, errors };
+  // Off unless set: the recorder reads this router's internet counters for the Data tab (router-luci.js).
+  // The login lives in the macOS Keychain under keychainService, never in this file.
+  let router = null;
+  if (obj.router != null) {
+    const r = typeof obj.router === 'object' ? obj.router : {};
+    const host = typeof r.host === 'string' ? trimSlash(r.host.trim()) : '';
+    const keychainService = typeof r.keychainService === 'string' && r.keychainService.trim() ? r.keychainService.trim() : DEFAULT_ROUTER_KEYCHAIN;
+    if (!ROUTER_HOST_RE.test(host)) errors.push('router.host must be the router admin address, like http://router.lan or http://10.0.0.1');
+    else if (!KEYCHAIN_RE.test(keychainService)) errors.push('router.keychainService must be a Keychain item name: letters, digits, . _ -');
+    else router = { host, keychainService };
+  }
+
+  return { remote, projectsRoots, localOnlyMcp, notify: { command }, relay, router, errors };
 }
 
 /** The current settings. A missing file is the default; a broken one is reported, not fatal. */

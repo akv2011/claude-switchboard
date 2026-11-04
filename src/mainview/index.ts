@@ -1242,17 +1242,118 @@ type Account = { number: number; email: string | null; org: string | null; activ
   loginExpiresAt: string | null; ageSeconds: number | null };
 let accountsData: { ok: boolean; accounts: Account[]; mostRoom: number | null; error?: string; remote?: { ok: boolean; accounts: Array<{ number: number; email: string | null; active: boolean }>; pinned: number | null; error?: string } } | null = null;
 
-function setTab(next: 'chats' | 'accounts') {
+function setTab(next: 'chats' | 'accounts' | 'data') {
   $('tab-chats').setAttribute('aria-selected', String(next === 'chats'));
   $('tab-accounts').setAttribute('aria-selected', String(next === 'accounts'));
+  $('tab-data').setAttribute('aria-selected', String(next === 'data'));
   $('shell').hidden = next !== 'chats';
   $('accounts-page').hidden = next !== 'accounts';
+  $('data-page').hidden = next !== 'data';
   if (next === 'accounts') loadAccounts();
+  if (next === 'data') loadLine();
 }
 $('tab-chats').onclick = () => setTab('chats');
 $('tab-accounts').onclick = () => setTab('accounts');
+$('tab-data').onclick = () => setTab('data');
 $('acct-pill').onclick = () => setTab('accounts');
 $('ap-refresh').onclick = () => loadAccounts();
+$('lu-refresh').onclick = () => loadLine();
+
+type LineView = {
+  ok: boolean; error?: string; kind: 'cycle' | 'top-up'; limitBytes: number; nextLimitBytes: number | null;
+  topUp: { limitBytes: number; from: number; until: number } | null; cycleStartDay: number; cycle: { start: number; end: number };
+  usedBytes: number; rxBytes: number; txBytes: number; pct: number; avgPerDay: number; projectedBytes: number; daysLeft: number;
+  days: Array<{ date: string; rx: number; tx: number }>; lastSampleAt: number | null;
+  trackedSince: number | null; partial: boolean;
+  status: { ok?: boolean; error?: string; at: number } | null;
+};
+let lineData: LineView | null = null;
+
+const bytes = (b: number) => (b >= 1e12 ? `${(b / 1e12).toFixed(2)} TB` : b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`);
+const agoText = (ms: number) => { const s = (Date.now() - ms) / 1000; return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
+const shortDate = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+const localDate = (ms: number) => { const t = new Date(ms); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
+const ROUTER_STATUS: Record<string, string> = {
+  'router-busy': 'the router is busy, someone is logged into its admin page',
+  'login-failed': 'the router refused the saved login',
+  unreachable: 'the router did not answer',
+};
+
+async function loadLine() {
+  if (!lineData) $('lu-body').innerHTML = '<div class="empty">Reading the router…</div>';
+  lineData = await call('lineUsage');
+  renderLine();
+}
+
+function renderLine() {
+  const d = lineData;
+  const body = $('lu-body');
+  if (!d) return;
+  if (!d.ok) { body.innerHTML = `<div class="empty"><strong>Usage not readable</strong>${escapeHtml(d.error ?? '')}</div>`; return; }
+  const read = d.lastSampleAt ? `last read ${agoText(d.lastSampleAt)}` : 'no reading yet';
+  const problem = d.status?.error ? `, ${ROUTER_STATUS[d.status.error] ?? d.status.error} (${agoText(d.status.at)})` : '';
+  const since = d.partial && d.trackedSince
+    ? `. Tracked since ${new Date(d.trackedSince).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}; earlier days of this cycle are not counted`
+    : '';
+  const topUp = d.kind === 'top-up';
+  $('lu-sub').textContent = `${topUp ? 'Top-up' : 'Cycle'} ${shortDate(d.cycle.start)} to ${shortDate(d.cycle.end - 1)}, ${read}${problem}${since}`;
+  const pct = Math.round(d.pct * 10) / 10;
+  const level = d.pct >= 100 ? 'crit' : d.pct >= 75 ? 'warn' : '';
+  const over = d.projectedBytes > d.limitBytes;
+  const today = d.days.at(-1)!;
+  const peak = Math.max(...d.days.map((x) => x.rx + x.tx), 1);
+  const bars = d.days.map((x) => {
+    const total = x.rx + x.tx;
+    const h = total ? Math.max(2, (total / peak) * 100) : 0;
+    return `<span class="lu-bar${x.date === today.date ? ' is-today' : ''}" title="${x.date}: ${bytes(total)} (${bytes(x.rx)} down, ${bytes(x.tx)} up)"><i style="height:${h}%"></i></span>`;
+  }).join('');
+  body.innerHTML = `
+    <article class="acard" id="lu-cycle">
+      <div class="acard-id"><span class="acard-n" id="lu-title">${topUp ? `Top-up until ${shortDate(d.cycle.end)}` : 'This billing cycle'}</span></div>
+      <div class="lu-big"><span id="lu-used">${bytes(d.usedBytes)}</span> <span class="muted">of ${bytes(d.limitBytes)}</span></div>
+      ${topUp && d.nextLimitBytes ? `<p class="acard-meta" id="lu-next">Then ${bytes(d.nextLimitBytes)} a cycle from ${shortDate(d.cycle.end)}.</p>` : ''}
+      <div class="am"><span class="am-k">Used</span>
+        <span class="am-bar" data-level="${level}" role="meter" aria-label="Share of the limit used" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${Math.min(100, d.pct)}%"></i></span>
+        <span class="am-v" data-level="${level}" id="lu-pct">${pct}%</span><span class="am-r">${topUp ? 'ends' : 'resets'} ${shortDate(d.cycle.end)}</span></div>
+      <dl class="lu-facts">
+        <div><dt>Downloaded</dt><dd>${bytes(d.rxBytes)}</dd></div>
+        <div><dt>Uploaded</dt><dd>${bytes(d.txBytes)}</dd></div>
+        <div><dt>Average a day</dt><dd>${bytes(d.avgPerDay)}</dd></div>
+        <div><dt>At this pace by ${shortDate(d.cycle.end)}</dt><dd id="lu-projected" data-level="${over ? 'crit' : ''}">${bytes(d.projectedBytes)}${over ? ', over the limit' : ''}</dd></div>
+        <div><dt>Days left</dt><dd>${Math.ceil(d.daysLeft)}</dd></div>
+      </dl>
+    </article>
+    <article class="acard">
+      <div class="acard-id"><span class="acard-n">Last 31 days</span><span class="acard-meta">today ${bytes(today.rx + today.tx)}</span></div>
+      <div class="lu-chart" id="lu-chart" role="img" aria-label="Daily usage for the last 31 days, highest ${bytes(peak)}">${bars}</div>
+      <div class="lu-axis"><span>${d.days[0].date.slice(5)}</span><span>today</span></div>
+    </article>
+    <form class="acard lu-form" id="lu-form">
+      <div class="acard-id"><span class="acard-n">Plan</span></div>
+      <label>Bill day <input name="day" type="number" min="1" max="31" step="1" required value="${d.cycleStartDay}"></label>
+      <label>Limit in TB <input name="limit" type="number" min="0.001" step="any" required value="${(d.nextLimitBytes ?? d.limitBytes) / 1e12}"></label>
+      <label>Top-up GB <input name="topup" type="number" min="1" step="any" placeholder="none" value="${d.topUp && d.topUp.until > Date.now() ? d.topUp.limitBytes / 1e9 : ''}"></label>
+      <label>until <input name="until" type="date" value="${d.topUp && d.topUp.until > Date.now() ? localDate(d.topUp.until) : ''}"></label>
+      <button class="btn" type="submit">Save</button>
+      <p class="acard-meta" id="lu-form-msg" role="status"></p>
+    </form>`;
+  ($('lu-form') as HTMLFormElement).onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target as HTMLFormElement);
+    const gb = Number(f.get('topup') || 0);
+    const until = String(f.get('until') || '');
+    if (gb && !until) { $('lu-form-msg').textContent = 'Give the date the top-up ends.'; return; }
+    const [y, m, day] = until.split('-').map(Number);
+    const r = await call('setLineSettings', {
+      cycleStartDay: Number(f.get('day')), limitBytes: Number(f.get('limit')) * 1e12,
+      topUp: gb ? { limitBytes: gb * 1e9, until: new Date(y, m - 1, day).getTime() } : null,
+    }) as LineView;
+    if (!r.ok) { $('lu-form-msg').textContent = r.error ?? 'Not saved.'; return; }
+    lineData = r;
+    renderLine();
+    $('lu-form-msg').textContent = 'Saved.';
+  };
+}
 
 async function loadAccounts() {
   if (!accountsData) $('ap-grid').innerHTML = '<div class="empty">Reading claude-swap…</div>';

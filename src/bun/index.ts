@@ -19,6 +19,8 @@ import { remoteAccounts, useOnRemote, followLocalOnRemote } from '../core/remote
 import { openAgent, stopAgent } from '../core/background.js';
 import { restartWith } from '../core/restart.js';
 import { assignGroup, createGroup, deleteGroup } from '../core/groups.js';
+import { readStore as readLineStore, lineView, updateLineSettings } from '../core/line-usage.js';
+import { readConfig } from '../core/config.js';
 
 // An app started from Finder or the Dock gets launchd's PATH, /usr/bin:/bin
 // and little else, which holds none of code, claude, cswap or rg.
@@ -63,6 +65,10 @@ const rpc = BrowserView.defineRPC({
       setAutoBalance: ({ enabled }) => ({ ok: true, config: setAutoBalance(enabled) }),
 
       accounts: async () => ({ ...listAccounts(), remote: await remoteAccounts() }),
+      lineUsage: () => (readConfig().router
+        ? { ok: true, ...lineView(readLineStore()) }
+        : { ok: false, error: 'Add a "router" to ~/.config/claude-switchboard/config.json to track the home line (docs/CONFIG.md).' }),
+      setLineSettings: ({ cycleStartDay, limitBytes, topUp }) => updateLineSettings({ cycleStartDay, limitBytes, topUp }),
       useOnRemote: ({ number }) => useOnRemote(number),
       followLocalOnRemote: () => followLocalOnRemote(),
 
