@@ -88,8 +88,8 @@ sys.stdout.write(out.decode("utf-8", "replace"))`;
 }
 
 test('a command typed into an old tab runs even when its prompt holds leftover input', async () => {
-  // Seen live 2026-10-29: after the Dell powered off, VS Code's theme reports sat at 12 tabs' prompts
-  // as "997;1n", and the reattach ran as "997;1n~/.local/bin/dell attach ...": command not found.
+  // Seen live 2026-10-29: after the remote machine powered off, VS Code's theme reports sat at 12 tabs' prompts
+  // as "997;1n", and the reattach ran as "997;1n~/.local/bin/offload attach ...": command not found.
   const root = tmpRoot();
   let sent = null;
   fakeWindow(root, (req) => { sent = req.text; return { reused: true, folder: '/w', at: Date.now() }; });

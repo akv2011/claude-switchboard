@@ -22,7 +22,7 @@ test('the probe renames chat sessions with one process lookup per chat pane', { 
   fs.mkdirSync(bin);
   fs.mkdirSync(sessions, { recursive: true });
   // Inside a tmux pane $TMUX points every tmux command at the real server: on 2026-10-26 a test run
-  // from a Dell chat killed it and every chat on it. TMUX_TMPDIR puts this server under dir.
+  // from a remote chat killed it and every chat on it. TMUX_TMPDIR puts this server under dir.
   const env = { ...process.env, HOME: dir, TMUX_TMPDIR: dir, PATH: `${bin}:${process.env.PATH}` };
   delete env.TMUX;
   const tmux = (...args) => execFileSync('tmux', args, { env, encoding: 'utf8' }).trim();
