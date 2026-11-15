@@ -82,6 +82,8 @@ export async function runInVscodeTerminal(
   { shellPid = null, cwd, name, text, window = null, focus = true },
   { root = ROOT, openAfterMs = 4500, giveUpMs = 25_000, open = (dir) => code([dir]) } = {},
 ) {
+  // Typing goes to whatever runs in the tab: into a running chat it becomes a message. Only an idle shell takes text.
+  if (shellPid && hasChildren(shellPid)) return { ok: false, error: `the tab's shell ${shellPid} is running a program; not typing into it` };
   const requests = path.join(root, 'requests');
   const done = path.join(root, 'done');
   fs.mkdirSync(requests, { recursive: true });
