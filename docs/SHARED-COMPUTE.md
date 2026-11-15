@@ -173,3 +173,13 @@ claude mcp add-json --scope user browser '{"command":"lazy-mcp","args":["browser
 
 That needs the remote to log in to this machine over ssh, the other way round from section 4.
 
+The wrapper itself is a Node process, 12 to 14 MB for every server in every chat: 432 wrappers held 6 GB on one machine. `tools/offload/lazy-mcp-stub.c` is the same waiting state in C, under 1 MB each. It answers from the saved copy and hands over to `lazy-mcp` at the first request that needs the real server. Build it once per machine and put it in front:
+
+```sh
+cc -O2 -o ~/.local/bin/lazy-mcp-stub tools/offload/lazy-mcp-stub.c
+cp tools/offload/lazy-mcp ~/.local/bin/lazy-mcp
+claude mcp add-json --scope user browser '{"command":"lazy-mcp-stub","args":["browser","--","npx","@playwright/mcp@0.0.82"]}'
+```
+
+`lazy-mcp` also keeps the answers to `prompts/list` and the resource lists, so a server that announces prompts is not started by every chat at startup. `node --test tools/offload/test_lazy_mcp_stub.mjs` builds the stub and compares the two byte for byte.
+

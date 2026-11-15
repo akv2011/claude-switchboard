@@ -10,6 +10,15 @@
 // normally a tool call; from then on it only passes messages through. With no saved answer yet
 // it starts the real server at once and saves what it says.
 //
+// Besides the tool list it keeps the answers to prompts/list, resources/list and resources/templates/list: a
+// server that announces prompts is asked for them by every chat at startup, which would start it in every chat.
+//
+// lazy-mcp-stub (lazy-mcp-stub.c) is the same warm path in C, under 1 MB instead of a Node process per server per
+// chat. It answers from the saved copy and, at the first request that needs the real server, execs this script
+// with LAZY_MCP_RESUME_FD=<n>, an open, already unlinked file: the client's initialize line, then every byte the
+// stub had read but not handled, which this script feeds through the same handler ahead of stdin. Nothing is left
+// on disk whatever happens next, and the real server never sees the variable.
+//
 // Use it in a Claude Code MCP config in place of the server's own command:
 //   claude mcp add-json --scope user browser '{"command":"lazy-mcp","args":["browser","--","npx","@playwright/mcp@0.0.82"]}'
 // LAZY_MCP_LOG=<file> records what a client asks before the real server starts.
@@ -22,6 +31,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
+const { PassThrough } = require('node:stream');
 
 const sep = process.argv.indexOf('--');
 const name = process.argv[2];
@@ -31,14 +41,41 @@ const cacheFile = path.join(os.homedir(), '.cache', 'lazy-mcp', `${name.replace(
 let cache = null;
 try { cache = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); } catch { /* first run */ }
 if (!cache?.initialize || !cache?.tools) cache = null;
+const resumeFd = process.env.LAZY_MCP_RESUME_FD;
+delete process.env.LAZY_MCP_RESUME_FD;
+// The stub answered this chat from a saved copy that is gone now (someone cleared ~/.cache/lazy-mcp): the chat is
+// still past its handshake, so start the real server the warm way. Treated as cold, its first call was never answered.
+if (resumeFd !== undefined && !cache) cache = {};
+// Saved under cache.lists[method]. Only a whole list: a request with a cursor, or an answer with nextCursor, is a page.
+const LISTS = { 'prompts/list': 'notifications/prompts/list_changed', 'resources/list': 'notifications/resources/list_changed',
+  'resources/templates/list': 'notifications/resources/list_changed' };
+const wholeList = (msg) => msg.method in LISTS && msg.params?.cursor === undefined;
 const cold = !cache; // decided once: a first run passes everything through and saves as it goes
+
+// Per-server secrets (a browser extension token) live in ~/.config/lazy-mcp/<name>.env, KEY=VALUE
+// lines: a /mcp reconnect reuses the env the chat started with, so a token added to the config later
+// never reached the server until the whole chat restarted.
+const extraEnv = {};
+try {
+  const envFile = path.join(os.homedir(), '.config', 'lazy-mcp', `${name.replace(/[^\w.-]/g, '_')}.env`);
+  for (const line of fs.readFileSync(envFile, 'utf8').split('\n')) {
+    const m = line.match(/^\s*([A-Za-z_]\w*)=(.*)$/);
+    if (m) extraEnv[m[1]] = m[2].trim();
+  }
+} catch { /* no env file */ }
 
 const out = (line) => process.stdout.write(`${line}\n`);
 function save(patch) {
   cache = { ...(cache ?? {}), ...patch };
-  fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
-  fs.writeFileSync(`${cacheFile}.tmp`, JSON.stringify(cache));
-  fs.renameSync(`${cacheFile}.tmp`, cacheFile);
+  // Its own temp file: chats that start one server at the same moment shared NAME.json.tmp, and the loser of the
+  // rename died with ENOENT (16 of 24 wrappers in a probe). The saved copy is a convenience, so a
+  // failed save must never take the chat's server down.
+  const tmp = `${cacheFile}.${process.pid}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify(cache));
+    fs.renameSync(tmp, cacheFile);
+  } catch { try { fs.rmSync(tmp, { force: true }); } catch { /* nothing to clean */ } }
 }
 
 let upstream = null;
@@ -50,7 +87,7 @@ const own = new Map(); // our own request ids to the real server, and what to do
 const toUpstream = (line) => upstream.stdin.write(`${line}\n`);
 
 function start(passthrough) {
-  upstream = spawn(cmd[0], cmd.slice(1), { stdio: ['pipe', 'pipe', 'inherit'] });
+  upstream = spawn(cmd[0], cmd.slice(1), { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, ...extraEnv } });
   upstream.on('exit', (code) => process.exit(code ?? 1));
   upstream.on('error', (err) => { console.error(`lazy-mcp ${name}: ${err.message}`); process.exit(1); });
   readline.createInterface({ input: upstream.stdout }).on('line', (line) => {
@@ -58,7 +95,11 @@ function start(passthrough) {
     try { msg = JSON.parse(line); } catch { out(line); return; }
     const answer = msg && msg.id !== undefined && !('method' in msg);
     if (answer && own.has(msg.id)) { const then = own.get(msg.id); own.delete(msg.id); then(msg); return; }
-    if (answer && watch.has(msg.id) && msg.result) save({ [watch.get(msg.id)]: msg.result });
+    if (answer && watch.has(msg.id) && msg.result) {
+      const what = watch.get(msg.id);
+      if (!(what in LISTS)) save({ [what]: msg.result });
+      else if (msg.result.nextCursor === undefined) save({ lists: { ...(cache?.lists ?? {}), [what]: msg.result } });
+    }
     if (answer) watch.delete(msg.id);
     out(line);
   });
@@ -71,6 +112,16 @@ function start(passthrough) {
       const changed = list.result && JSON.stringify(list.result) !== JSON.stringify(cache.tools);
       if (list.result) save({ tools: list.result });
       if (changed) out(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }));
+      // The chat was given the saved lists: fetch them again and say so when one differs.
+      for (const m of Object.keys(cache.lists ?? {})) {
+        own.set(`lazy-mcp-${m}`, (ans) => {
+          if (!ans.result || ans.result.nextCursor !== undefined) return;
+          const differs = JSON.stringify(ans.result) !== JSON.stringify(cache.lists[m]);
+          save({ lists: { ...cache.lists, [m]: ans.result } });
+          if (differs) out(JSON.stringify({ jsonrpc: '2.0', method: LISTS[m] }));
+        });
+        toUpstream(JSON.stringify({ jsonrpc: '2.0', id: `lazy-mcp-${m}`, method: m, params: {} }));
+      }
       ready = true;
       for (const line of pending.splice(0)) toUpstream(line);
     });
@@ -79,7 +130,20 @@ function start(passthrough) {
   toUpstream(JSON.stringify({ jsonrpc: '2.0', id: 'lazy-mcp-init', method: 'initialize', params: clientInit }));
 }
 
-readline.createInterface({ input: process.stdin }).on('line', (line) => {
+// Handed over by lazy-mcp-stub: the client has been answered from the saved copy up to here.
+const input = new PassThrough();
+if (resumeFd !== undefined) {
+  try {
+    const handed = fs.readFileSync(Number(resumeFd));
+    fs.closeSync(Number(resumeFd));
+    const nl = handed.indexOf(10);
+    clientInit = JSON.parse(handed.subarray(0, nl).toString('utf8')).params;
+    input.write(handed.subarray(nl + 1));
+  } catch (err) { console.error(`lazy-mcp ${name}: bad handover from lazy-mcp-stub: ${err.message}`); process.exit(1); }
+}
+process.stdin.pipe(input);
+
+readline.createInterface({ input }).on('line', (line) => {
   if (ready) { toUpstream(line); return; }
   let msg;
   try { msg = JSON.parse(line); } catch { return; }
@@ -90,6 +154,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     // Nothing saved: run the real server from the start and save its answers.
     if (msg.method === 'initialize') watch.set(msg.id, 'initialize');
     if (msg.method === 'tools/list') watch.set(msg.id, 'tools');
+    if (wholeList(msg)) watch.set(msg.id, msg.method);
     if (!upstream) start(true);
     toUpstream(line);
     return;
@@ -97,10 +162,27 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (!('method' in msg)) { if (upstream) toUpstream(line); return; } // the client answering the real server
   if (msg.method === 'initialize') { out(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: cache.initialize })); return; }
   if (msg.method === 'notifications/initialized') return;
-  if (msg.method === 'tools/list') { out(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: cache.tools })); return; }
+  if (msg.method === 'tools/list' && msg.params?.cursor === undefined && cache.tools) { out(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: cache.tools })); return; }
   if (msg.method === 'ping') { out(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} })); return; }
+  if (wholeList(msg) && cache.lists?.[msg.method]) { out(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: cache.lists[msg.method] })); return; }
+  // Anything before initialize is a newer client's probe (Claude Code sends server/discover first, MCP
+  // 2026-07-28): answer it as the legacy server the saved answers describe, so the client falls back to
+  // initialize at once. Holding it started the real server before initialize, with no params; that
+  // initialize was never answered, so every call in the chat hung.
+  if (!clientInit) {
+    if (msg.id !== undefined) out(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Method not found' } }));
+    return;
+  }
+  // A notification (roots changed, a cancel) changes nothing in a server that is not running, and the real
+  // server asks for what it needs when it starts.
+  if (msg.id === undefined) return;
+  if (wholeList(msg)) watch.set(msg.id, msg.method); // not saved yet: its answer is, so the next chat needs no server
   pending.push(line);
   if (!upstream) start(false);
 }).on('close', () => {
-  if (upstream) upstream.stdin.end(); else process.exit(0);
+  if (!upstream) process.exit(0);
+  upstream.stdin.end();
+  setTimeout(() => upstream.kill(), 3000); // a server that ignores EOF would outlive its chat
 });
+// The chat's own stop (SIGTERM on close) reached only this wrapper, and the real server lived on.
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { if (upstream) upstream.kill(sig); process.exit(0); });
