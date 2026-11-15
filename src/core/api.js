@@ -10,7 +10,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { withoutClaudeMarkers, PROJECTS_DIR, encodeCwd, codeBin, stateDir } from './paths.js';
+import { withoutClaudeMarkers, PROJECTS_DIR, encodeCwd, codeBin, stateDir, startFolder, isInsidePath } from './paths.js';
 import { readConfig } from './config.js';
 import { scanSessions } from './sessions.js';
 import { readLiveSessions, readRegistry } from './registry.js';
@@ -188,6 +188,27 @@ export function splitByMachine(sessions) {
  * starts: each request takes 1.5 to 5 s.
  * ponytail: sequential, so 30+ chats in one restore approach the 120 s RPC limit; batch the requests if that ever happens.
  */
+/**
+ * The folder a chat must resume from: the one its transcript is filed under, not where its own `cd`s
+ * left it. A chat whose last folder sat outside its window made every restore open a second VS Code
+ * window on that folder (often untrusted), and `claude --resume` from there would not find the
+ * transcript. The head of the transcript usually names it; otherwise the whole file is read.
+ */
+function resumeFolder(s, root) {
+  const dir = fs.readdirSync(PROJECTS_DIR).find((d) => fs.existsSync(path.join(PROJECTS_DIR, d, `${s.sessionId}.jsonl`)));
+  if (!dir) return s.cwd;
+  const file = path.join(PROJECTS_DIR, dir, `${s.sessionId}.jsonl`);
+  let head = '';
+  try {
+    const fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(256 * 1024);
+    head = buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0));
+    fs.closeSync(fd);
+  } catch { /* the recorded folder is the fallback */ }
+  const found = (text) => startFolder(dir, [s.cwd, root, ...new Set([...text.matchAll(/"cwd":"([^"]+)"/g)].map((m) => m[1]))].filter(Boolean));
+  try { return found(head) ?? found(fs.readFileSync(file, 'utf8')) ?? s.cwd; } catch { return s.cwd; }
+}
+
 async function reopenInVscode(root, sessions) {
   if (!fs.existsSync(root)) return { started: 0, error: `that folder no longer exists: ${root}` };
   let started = 0;
@@ -196,8 +217,9 @@ async function reopenInVscode(root, sessions) {
   // right of the active one, so they land together in order instead of scattered among others.
   const many = sessions.length > 1;
   for (const s of many ? [...sessions].reverse() : sessions) {
-    const cwd = s.cwd && fs.existsSync(s.cwd) ? s.cwd : root;
-    const r = await runInVscodeTerminal({ cwd, window: root, name: s.name ?? s.sessionId.slice(0, 8), text: resumeCommand(s.sessionId), focus: !many });
+    const start = resumeFolder(s, root);
+    const cwd = start && fs.existsSync(start) ? start : root;
+    const r = await runInVscodeTerminal({ cwd, window: isInsidePath(cwd, root) ? root : cwd, name: s.name ?? s.sessionId.slice(0, 8), text: resumeCommand(s.sessionId), focus: !many });
     if (r.ok) started += 1;
     else error ??= r.error;
   }
@@ -296,7 +318,9 @@ export function attachSession({ name, cwd, shellPid = null, window = null, sessi
   if (!remote) return Promise.resolve({ ok: false, error: 'no remote machine is configured' });
   // By id, the tmux session it really runs in: a chat started unnamed and renamed later runs
   // under another session name, and an attach by its name found nothing.
-  const running = sessionId ? readRemoteLive({ remote }).sessions.find((s) => s.sessionId === sessionId)?.tmux : null;
+  // Fresh, not cached: right after a resume the cache can still hold an old tmux name, and the
+  // tab then tries to attach to a session that no longer exists and keeps that wrong name.
+  const running = sessionId ? readRemoteLive({ remote, force: true }).sessions.find((s) => s.sessionId === sessionId)?.tmux : null;
   if (running) name = running;
   if (!cwd || !fs.existsSync(cwd)) return attachInTerminal(name, remote);
   // The tab it ran in last, when none is named: after a dropped link that tab sits at its prompt

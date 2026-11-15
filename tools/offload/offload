@@ -80,6 +80,12 @@ project() {
     "$PROJECTS"/?*/*) root=${here#"$PROJECTS"/}; root=$PROJECTS/${root%%/*} ;;
     *) root=$(git -C "$here" rev-parse --show-toplevel 2>/dev/null || echo "$here") ;;
   esac
+  # Claude's own folders have their own syncs (claude-sync appends a transcript's new lines). A run from
+  # inside one made a second, whole-file Mutagen session that rewrote a 160 MB transcript about three
+  # times a minute: hundreds of MB of SSD writes a minute for nothing.
+  case $root/ in
+    "$HOME"/.claude/* | "$HOME"/.claude-switchboard/* | "$STATE"/*) die "refusing to sync $root: Claude's folders sync by their own jobs; cd into a project folder first" ;;
+  esac
   if [[ $root == / || $HOME/ == "$root"/* || $root == "$PROJECTS" ]]; then
     die "refusing to sync $root; cd into a project folder first"
   fi
