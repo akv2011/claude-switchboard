@@ -23,11 +23,15 @@ import { cleanEnv } from '../restore/tasks.js';
 export const PERMISSION_MODES = ['manual', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// A short name, or a full model id (`claude-opus-4-8`) for an older model; the pattern keeps the
+// shell command these flags go into safe.
+const isModel = (m) => MODELS.includes(m) || /^claude-(opus|sonnet|haiku|fable)-\d+(-\d+)?$/.test(m);
+
 /** The flags for a choice, checked against the CLI's own lists. Throws on anything else. */
 export function launchFlags(choice = {}, { allowNone = false } = {}) {
   const { model, effort, permission } = choice;
   const flags = [];
-  if (model != null) { if (!MODELS.includes(model)) throw new Error(`model must be one of ${MODELS.join(', ')}`); flags.push(`--model ${model}`); }
+  if (model != null) { if (!isModel(model)) throw new Error(`model must be one of ${MODELS.join(', ')} or a full Claude model id`); flags.push(`--model ${model}`); }
   if (effort != null) { if (!EFFORTS.includes(effort)) throw new Error(`effort must be one of ${EFFORTS.join(', ')}`); flags.push(`--effort ${effort}`); }
   if (permission != null) { if (!PERMISSION_MODES.includes(permission)) throw new Error(`permission must be one of ${PERMISSION_MODES.join(', ')}`); flags.push(`--permission-mode ${permission}`); }
   if (!flags.length && !allowNone) throw new Error('nothing to change');
