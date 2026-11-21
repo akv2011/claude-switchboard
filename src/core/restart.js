@@ -17,7 +17,7 @@
 import { readLiveSessions } from './registry.js';
 import { pidExists } from './liveness.js';
 import { readRemoteLive, resumeOnRemote, stopOnRemote, remoteConfig, MODELS, EFFORTS } from './remote.js';
-import { runInVscodeTerminal, parentPid, shq } from './vscode-bridge.js';
+import { runInVscodeTerminal, hasChildren, parentPid, shq } from './vscode-bridge.js';
 import { cleanEnv } from '../restore/tasks.js';
 
 export const PERMISSION_MODES = ['manual', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions'];
@@ -58,6 +58,11 @@ async function restartOnMac(sessionId, flags) {
   }
   for (let i = 0; i < 30 && pidExists(live.pid); i += 1) await sleep(500);
   if (pidExists(live.pid)) return { ok: false, error: 'it did not exit after 15 s' };
+  // As the chat exits, the shell redraws its prompt and can run a prompt helper for a moment, and
+  // runInVscodeTerminal refuses a shell with a child; keys typed in the first moment after are lost
+  // (2026-11-21: a model switch closed a chat and never reopened it).
+  for (let i = 0; i < 20 && hasChildren(shellPid); i += 1) await sleep(500);
+  await sleep(1000);
   const text = `${cleanEnv()} claude --resume ${shq(sessionId)} ${flags}`;
   const r = await runInVscodeTerminal({ shellPid, cwd: live.cwd, name: live.name ?? sessionId.slice(0, 8), text });
   if (!r.ok) return { ok: false, error: `It closed, but could not be reopened: ${r.error}` };
