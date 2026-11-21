@@ -23,15 +23,16 @@ import { cleanEnv } from '../restore/tasks.js';
 export const PERMISSION_MODES = ['manual', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// A short name, or a full model id (`claude-opus-4-8`) for an older model; the pattern keeps the
-// shell command these flags go into safe.
-const isModel = (m) => MODELS.includes(m) || /^claude-(opus|sonnet|haiku|fable)-\d+(-\d+)?$/.test(m);
+// A short name, or any id the chat's /model lists (settings.json modelPicker): older Claude versions,
+// Mythos, Gemini through the model router (`gemini-3.8-flash-high`). The pattern keeps the shell
+// command these flags go into safe: no spaces, quotes or a leading dash.
+const isModel = (m) => MODELS.includes(m) || /^[a-z0-9][a-z0-9.-]{0,63}$/.test(m);
 
 /** The flags for a choice, checked against the CLI's own lists. Throws on anything else. */
 export function launchFlags(choice = {}, { allowNone = false } = {}) {
   const { model, effort, permission } = choice;
   const flags = [];
-  if (model != null) { if (!isModel(model)) throw new Error(`model must be one of ${MODELS.join(', ')} or a full Claude model id`); flags.push(`--model ${model}`); }
+  if (model != null) { if (!isModel(model)) throw new Error(`model must be one of ${MODELS.join(', ')} or a model id from /model`); flags.push(`--model ${model}`); }
   if (effort != null) { if (!EFFORTS.includes(effort)) throw new Error(`effort must be one of ${EFFORTS.join(', ')}`); flags.push(`--effort ${effort}`); }
   if (permission != null) { if (!PERMISSION_MODES.includes(permission)) throw new Error(`permission must be one of ${PERMISSION_MODES.join(', ')}`); flags.push(`--permission-mode ${permission}`); }
   if (!flags.length && !allowNone) throw new Error('nothing to change');
