@@ -304,6 +304,17 @@ export async function restoreGroups(groups, options = {}) {
         ...(result.ok ? {} : { error: result.error }) });
     }
   }
+  // A remote chat runs on when its terminal here closes (a VS Code window closed, this Mac restarted), and the groups
+  // hold only closed chats, so restoring left those terminals out and the chats sat with nothing showing them. Restore
+  // reattaches every running remote chat with no terminal here, skipping the ones this call just resumed.
+  if (config && options.launch !== false && bridgeInstalled()) {
+    const resumed = new Set(groups.flatMap((g) => g.sessions.map((s) => s.sessionId)));
+    const reading = readRemoteLive({ remote: config, force: true });
+    const tabless = reading.reachable ? withoutTabHere(reading.sessions).filter((s) => !resumed.has(s.sessionId)) : [];
+    let reattached = 0;
+    for (const s of tabless) reattached += await attachEach(s.cwd ?? os.homedir(), [s]);
+    if (tabless.length) written.push({ machine: 'remote', reattached, taskCount: tabless.length });
+  }
   return written;
 }
 
