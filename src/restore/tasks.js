@@ -73,7 +73,7 @@ export function resumeCommand(sessionId, claude = 'claude') {
  * saving is off, inherited CLAUDE_CODE_CHILD_SESSION marker").
  */
 export function cleanEnv() {
-  return `env ${INHERITED_CLAUDE_VARS.map((v) => `-u ${v}`).join(' ')} -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN`;
+  return `env ${INHERITED_CLAUDE_VARS.map((v) => `-u ${v}`).join(' ')} -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_MODEL`;  // ANTHROPIC_MODEL would override the chat's own model on resume
 }
 
 export function buildTasks(sessions, options = {}) {
