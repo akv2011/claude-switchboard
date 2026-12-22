@@ -35,6 +35,9 @@ import { isTerminalSession, treeRss } from './registry.js';
 import { readConfig, expandHome } from './config.js';
 
 const CACHE_MS = 25_000;
+// A machine that did not answer is asked again only after this. The probe blocks the app until ssh gives up (up to 20 s),
+// so an offline machine stalled every page every 25 s.
+const DOWN_CACHE_MS = 2 * 60_000;
 const STALE_MS = 2 * 60_000;
 const SSH_TIMEOUT_MS = 8_000;
 
@@ -381,7 +384,7 @@ export function readRemoteLive(options = {}) {
   // A cache from another host says nothing about this one.
   const stored = readCache();
   const cached = stored?.host === remote.host ? stored : null;
-  if (cached && !options.force && now - cached.checkedAt < CACHE_MS) return decorate(cached, now, remote);
+  if (cached && !options.force && now - cached.checkedAt < (cached.reachable ? CACHE_MS : DOWN_CACHE_MS)) return decorate(cached, now, remote);
 
   let entry;
   try {
@@ -403,7 +406,7 @@ export function readRemoteLive(options = {}) {
     // Keep the last set we saw, so a blip does not read as "everything closed".
     entry = {
       host: remote.host,
-      checkedAt: now,
+      checkedAt: Date.now(),
       lastReachableAt: cached?.lastReachableAt ?? null,
       reachable: false,
       sessions: cached?.sessions ?? [],
