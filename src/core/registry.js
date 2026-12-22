@@ -131,6 +131,15 @@ export function readResidentMemory(pids) {
   }
 }
 
+/** How each running chat was started: pid to its `ps` arguments, one ps call. */
+export function readLaunchArgs(pids) {
+  if (!pids.length) return new Map();
+  let out = '';
+  // ps exits 1 when one of the pids is gone and still prints the others.
+  try { out = execFileSync('ps', ['-ww', '-o', 'pid=,args=', '-p', pids.join(',')], { encoding: 'utf8' }); } catch (err) { out = err.stdout ?? ''; }
+  return new Map([...String(out).matchAll(/^\s*(\d+)\s+(.+)$/gm)].map((m) => [Number(m[1]), m[2]]));
+}
+
 /**
  * Memory a chat holds, in MB: its own process and every descendant. Each chat
  * starts about 20 MCP servers, so the claude process alone under-counted by

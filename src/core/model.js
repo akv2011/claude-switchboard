@@ -50,6 +50,19 @@ export function readModelAndEffort(file) {
   return { model: null, effort: null };
 }
 
+/**
+ * Pure. The model and effort a running chat was started with (`ps` arguments), when it started after the last reply and
+ * has not answered since: that reply still names the old model. Without this, restarting every chat on a new
+ * model left the app counting them on the old one until each replied. Null when the start named no model (a plain resume
+ * keeps the last one) or a reply has come since.
+ */
+export function launchedModel(args, startedAt, modelAt) {
+  const flag = (name) => new RegExp(`(?:^|\\s)--${name}[= ](\\S+)`).exec(args ?? '')?.[1] ?? null;
+  const model = flag('model')?.replace(/\[[^\]]+\]$/, '') ?? null;   // replies never carry the [1m]
+  if (!model || !startedAt || (modelAt && Date.parse(modelAt) >= startedAt)) return null;
+  return { model, effort: flag('effort') };
+}
+
 /** How much of a reply to show in a row. One line, trimmed of markdown. */
 const LAST_LINE_CHARS = 160;
 
@@ -63,6 +76,7 @@ const LAST_LINE_CHARS = 160;
 export function readTailFacts(file, bytes = TAIL_BYTES) {
   const entries = readTailEntries(file, bytes);
   let model = null;
+  let modelAt = null;
   let effort = null;
   let lastLine = null;
   let contextTokens = null;
@@ -90,6 +104,7 @@ export function readTailFacts(file, bytes = TAIL_BYTES) {
     const candidate = entry?.message?.model;
     if (!model && typeof candidate === 'string' && candidate && !isPlaceholder(candidate)) {
       model = candidate;
+      modelAt = entry.timestamp ?? null;
       effort = typeof entry.effort === 'string' ? entry.effort : null;
     }
     // What the last reply had to read is the size of the context right now.
@@ -104,7 +119,7 @@ export function readTailFacts(file, bytes = TAIL_BYTES) {
   // A resume writes its attachments (skills, tools, memory) after the last reply: 280 to 490 KB
   // of them in 8 running chats on 2026-10-29, which then read as on no model, with no last line.
   if (!model && bytes < RESUMED_TAIL_BYTES && sizeOf(file) > bytes) return readTailFacts(file, RESUMED_TAIL_BYTES);
-  return { model, effort, lastLine, contextTokens, permissionMode, stoppedOn, pathTokens: pathTokens(entries) };
+  return { model, modelAt, effort, lastLine, contextTokens, permissionMode, stoppedOn, pathTokens: pathTokens(entries) };
 }
 
 /**

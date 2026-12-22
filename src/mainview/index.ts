@@ -1668,7 +1668,7 @@ function fillRow(row: HTMLElement, s: Session, sig: string, sub = false) {
   const word = stateWord(s);
   // The model most chats use is said once in the header, not on every row.
   const modelText = `${s.modelShort ?? ''}${s.effort ? ` ${s.effort}` : ''}`;
-  const model = s.modelShort && modelText !== commonModel ? `<span class="model" title="${escapeHtml(s.model ?? '')}, as of the last reply">${escapeHtml(modelText)}</span>` : '';
+  const model = s.modelShort && modelText !== commonModel ? `<span class="model" title="${escapeHtml(s.model ?? '')}, as of the last reply or restart">${escapeHtml(modelText)}</span>` : '';
   const hit = deep && deep.query === needle() ? deep.hits.get(s.sessionId) : undefined;
   const line = hit
     ? `<div class="line is-hit" title="${escapeHtml(hit.snippet)}"><span class="hit-n">${hit.count} match${hit.count === 1 ? '' : 'es'}</span>${escapeHtml(hit.snippet)}</div>`
@@ -1698,7 +1698,7 @@ function fillRow(row: HTMLElement, s: Session, sig: string, sub = false) {
   // Context used and the permission mode, as of the last reply. Live chats
   // show the memory they hold; stopped ones the space their transcript takes.
   const ctx = s.contextPct == null ? '' : `<span class="ctx" data-level="${s.contextPct >= 85 ? 'high' : s.contextPct >= 60 ? 'mid' : 'low'}" title="${
-    s.contextPct}% of the context window used, as of the last reply"><i style="width:${s.contextPct}%"></i></span><span class="ctx-n">${s.contextPct}%</span>`;
+    s.contextPct}% of the context window used, as of the last reply or restart"><i style="width:${s.contextPct}%"></i></span><span class="ctx-n">${s.contextPct}%</span>`;
   const perm = s.permission ? `<span class="perm" title="Permission mode">${escapeHtml(s.permission)}</span>` : '';
   const mem = s.live && s.rssMb != null
     ? `<span class="num num-mem" title="Memory this chat holds right now">${s.rssMb >= 1024 ? `${(s.rssMb / 1024).toFixed(1)} GB` : `${s.rssMb} MB`}</span>`

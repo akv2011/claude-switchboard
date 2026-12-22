@@ -114,6 +114,8 @@ tmux ls -F 'CLIENTS:#{session_attached}:#{session_id}:#{session_name}' 2>/dev/nu
 echo "UID:$(id -u)"
 echo "USYSD:$(pgrep -u "$(id -u)" -x systemd | head -1)"
 [ "$(findmnt -n -o FSTYPE /tmp 2>/dev/null)" = tmpfs ] && echo "TMPFS:$(df -k --output=used /tmp | tail -1 | tr -d ' ')"
+# How each chat was started: a restart with --model holds before the chat's next reply names it (launchedModel).
+ps -A -ww -o pid=,args= | awk '$2 ~ /(^|\\/)claude$/ { print "ARGS:" $0 }'
 echo "---TMUX---"
 tmux ls -F "#{session_name}" 2>/dev/null
 echo "---PS---"
@@ -221,6 +223,8 @@ export function parseProbe(stdout, remote = null) {
   const clientLines = [...memPart.matchAll(/^CLIENTS:(\d+):(?:(\$\d+):)?(.+)$/gm)];
   const clients = new Map(clientLines.map((m) => [m[3].trim(), Number(m[1])]));
   for (const x of sessions) x.clients = clients.get(x.tmux) ?? null;
+  const args = new Map([...memPart.matchAll(/^ARGS:\s*(\d+)\s+(.+)$/gm)].map((m) => [Number(m[1]), m[2]]));
+  for (const x of sessions) x.args = args.get(x.pid) ?? null;
   // tmux session id to its name now: a tab attached by id follows its chat through a rename.
   const tmuxIds = Object.fromEntries(clientLines.filter((m) => m[2]).map((m) => [m[2], m[3].trim()]));
   // Whole process tree per chat, as on the Mac; VmRSS of claude alone when ps gave nothing.

@@ -18,8 +18,8 @@ import path from 'node:path';
 import { PROJECTS_DIR, isSessionId, encodeCwd, isInsidePath, canBeWorkspaceRoot, startFolder } from './paths.js';
 import { readHead, parseLines } from './jsonl.js';
 import { resolveName } from './names.js';
-import { readTailFacts, shortModel, asksForYou, contextWindow, permissionLabel } from './model.js';
-import { readLiveSessions, readRunningSessionIds, readResidentMemory } from './registry.js';
+import { readTailFacts, launchedModel, shortModel, asksForYou, contextWindow, permissionLabel } from './model.js';
+import { readLiveSessions, readLaunchArgs, readRunningSessionIds, readResidentMemory } from './registry.js';
 import { readScanCache, writeScanCache, cacheHit } from './scan-cache.js';
 import { readConfig } from './config.js';
 
@@ -237,6 +237,7 @@ export function markContinuationChains(sessions) {
 export function scanSessions(options = {}) {
   const { resolveNames = true, remoteLive = null } = options;
   const live = readLiveSessions();
+  const localArgs = readLaunchArgs(live.map((s) => s.pid));
   const liveBySessionId = new Map(live.map((s) => [s.sessionId, s]));
   // Chats running on the remote machine. One moved from here keeps the copy
   // of its transcript taken at the move, so it appears in the scan; this is
@@ -350,6 +351,7 @@ export function scanSessions(options = {}) {
       // Which model and effort the chat is on. Read from the tail, because both
       // change mid-conversation and the last assistant reply is the truth.
       let model = cached?.model ?? null;
+      let modelAt = cached?.modelAt ?? null;
       let effort = cached?.effort ?? null;
       let lastLine = cached?.lastLine ?? null;
       let contextTokens = cached?.contextTokens ?? null;
@@ -357,7 +359,7 @@ export function scanSessions(options = {}) {
       let pathTokens = cached?.pathTokens ?? [];
       let stoppedOn = cached?.stoppedOn ?? null;
       if (!cached && resolveNames) {
-        ({ model, effort, lastLine, contextTokens, permissionMode, pathTokens, stoppedOn } = readTailFacts(file));
+        ({ model, modelAt, effort, lastLine, contextTokens, permissionMode, pathTokens, stoppedOn } = readTailFacts(file));
       }
 
       if (!cached && resolveNames) {
@@ -371,6 +373,7 @@ export function scanSessions(options = {}) {
           entrypoint: head.entrypoint,
           parentSessionId: head.parentSessionId,
           model,
+          modelAt,
           effort,
           lastLine,
           contextTokens,
@@ -383,6 +386,9 @@ export function scanSessions(options = {}) {
 
       const remoteEntry = remoteBySessionId.get(sessionId);
       const onMac = Boolean(liveEntry) || runningIds.has(sessionId);
+      const started = liveEntry ? { args: localArgs.get(liveEntry.pid), at: liveEntry.startedAt } : { args: remoteEntry?.args, at: remoteEntry?.startedAt };
+      const launched = launchedModel(started.args, started.at, modelAt);
+      if (launched) { model = launched.model; effort = launched.effort ?? effort; }
       if (!name && remoteEntry?.name) { name = remoteEntry.name; nameSource = 'registry'; }
       // A chat running on the remote writes its transcript there. The copy
       // here stops at the move, so its last line, context and stop reason are
